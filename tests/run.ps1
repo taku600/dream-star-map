@@ -103,10 +103,10 @@ try {
   $ws.Options.KeepAliveInterval = [TimeSpan]::FromSeconds(10)
   $ws.ConnectAsync([uri]$wsUrl, [Threading.CancellationToken]::None).Wait()
   $script:cdpId = 0
-  function Invoke-PageEval([string]$expr) {
+  function Invoke-Cdp([string]$method, [hashtable]$params = @{}) {
     $script:cdpId++
-    $msg = @{ id = $script:cdpId; method = 'Runtime.evaluate'; params = @{ expression = $expr; returnByValue = $true } } |
-      ConvertTo-Json -Depth 5 -Compress
+    $msg = @{ id = $script:cdpId; method = $method; params = $params } |
+      ConvertTo-Json -Depth 6 -Compress
     $bytes = [Text.Encoding]::UTF8.GetBytes($msg)
     $ws.SendAsync((New-Object 'System.ArraySegment[byte]' -ArgumentList @(, $bytes)), 'Text', $true,
       [Threading.CancellationToken]::None).Wait()
@@ -119,8 +119,12 @@ try {
         $ms.Write($buf, 0, $r.Count)
       } while (-not $r.EndOfMessage)
       $obj = [Text.Encoding]::UTF8.GetString($ms.ToArray()) | ConvertFrom-Json
-      if ($obj.id -eq $script:cdpId) { return $obj.result.result.value }
+      if ($obj.id -eq $script:cdpId) { return $obj.result }
     }
+  }
+  function Invoke-PageEval([string]$expr) {
+    $res = Invoke-Cdp 'Runtime.evaluate' @{ expression = $expr; returnByValue = $true }
+    return $res.result.value
   }
 
   # 試験が終わるまで1秒ごとに見る
@@ -139,6 +143,7 @@ try {
   # 5. 結果を取り出して表示
   $text = ''
   $artifactsText = ''
+  $shotFiles = @()
   if (-not $p.HasExited) {
     $text = Invoke-PageEval "document.getElementById('result').textContent"
     $alen = [int](Invoke-PageEval "document.getElementById('artifacts').textContent.length")
@@ -147,12 +152,58 @@ try {
       [void]$sb.Append((Invoke-PageEval "document.getElementById('artifacts').textContent.substr($o, 500000)"))
     }
     $artifactsText = $sb.ToString()
+
+    # 5-2. 全試験実行時は画面写真（幅393×高さ852、6枚）を書き出す
+    if (-not $Only -and $done) {
+      [void](Invoke-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 393; height = 852; deviceScaleFactor = 1; mobile = $true })
+      [void](Invoke-Cdp 'Page.navigate' @{ url = "http://localhost:$Port/index.html" })
+      for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 100
+        $okApp = Invoke-PageEval "Boolean(window.__dsm && window.__dsm.getState())"
+        if ($okApp) { break }
+      }
+      [void](Invoke-PageEval "window.__DSM_TODAY = '2026-12-17'; window.__dsm.reload(); 'ok'")
+      Start-Sleep -Milliseconds 300
+
+      $shots = @(
+        @{ name = '01_home.png'; js = "window.__dsm.navigate('home')" },
+        @{ name = '02_dream.png'; js = "window.__dsm.navigate('dream', { dreamId: window.__dsm.getState().dreams[0].id })" },
+        @{ name = '03_write.png'; js = "window.__dsm.navigate('write', { mode: 'milestone', dreamId: window.__dsm.getState().dreams[0].id }); const el = document.getElementById('wm-title'); if (el) el.value = '観測用の赤道儀をえらぶ'; const ag = document.getElementById('wm-age'); if (ag) { ag.value = '34'; ag.dispatchEvent(new Event('input')); }" },
+        @{ name = '04_passport.png'; js = "window.__dsm.navigate('passport')" },
+        @{ name = '05_review.png'; js = "window.__dsm.navigate('review', { tab: 'metrics' })" },
+        @{ name = '06_setup.png'; js = "window.__dsm.navigate('setup')" }
+      )
+      foreach ($sh in $shots) {
+        [void](Invoke-PageEval $sh.js)
+        Start-Sleep -Milliseconds 250
+        $cap = Invoke-Cdp 'Page.captureScreenshot' @{ format = 'png' }
+        if ($cap -and $cap.data) {
+          $dest = Join-Path $outDir $sh.name
+          [System.IO.File]::WriteAllBytes($dest, [Convert]::FromBase64String($cap.data))
+          $shotFiles += $dest
+        }
+      }
+    }
   }
   try { $ws.Dispose() } catch { }
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
   Stop-TestEdge
   Write-Host $text
   Write-Host "（試験の実行時間 $sec 秒）"
+  if ($shotFiles.Count -gt 0) {
+    Write-Host "画面写真: $($shotFiles.Count) 枚を tests\out に書き出しました"
+    $mirrorCfg = Join-Path $PSScriptRoot 'mirror_dir.txt'
+    if (Test-Path $mirrorCfg) {
+      $mirrorDir = (Get-Content -Raw -Encoding UTF8 $mirrorCfg).Trim()
+      if ($mirrorDir) {
+        New-Item -ItemType Directory -Force $mirrorDir | Out-Null
+        foreach ($sf in $shotFiles) {
+          Copy-Item -Force $sf (Join-Path $mirrorDir ([System.IO.Path]::GetFileName($sf)))
+        }
+        Write-Host "画面写真を複製しました: $mirrorDir"
+      }
+    }
+  }
   if (-not $done) { Write-Host "試験が最後まで終わりませんでした（待ち時間 $TimeoutSec 秒）"; exit 1 }
 
   $sm = [regex]::Match($text, 'PASS (\d+) / FAIL (\d+)')
