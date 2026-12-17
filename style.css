@@ -1,0 +1,23 @@
+:root {
+  --gold: #d9b871;
+  --star-white: #f4eedc;
+  --pale-blue: #8e9bc7;
+  --navy-deep: #0f1430;
+  --navy: #141a36;
+  --navy-light: #1f2852;
+  --font-serif: "Hiragino Mincho ProN", serif;
+  --font-sans: "Hiragino Sans", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: linear-gradient(180deg, var(--navy-deep) 0%, var(--navy) 55%, var(--navy-light) 100%);
+  color: var(--star-white);
+  font-family: var(--font-sans);
+}
