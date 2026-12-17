@@ -479,6 +479,39 @@ test('マイルストーンの目標を変える', async () => {
   }
 });
 
+test('画面：進み具合の％（100%届いた・今の数字なし）', async () => {
+  await clearAll();
+  let s = setBirth(emptyState(), '1996-05-10');
+  s = addMetric(s, { name: '貯金', unit: '万円' });
+  const mId = s.metrics[0].id;
+  s = addDream(s, { title: '数字ありの夢' }, '2026-01-01');
+  const dId = s.dreams[0].id;
+  s = setDreamTarget(s, dId, { metricId: mId, value: 1200, reason: '試算', checkedAt: '2026-01-01' }, '2026-01-01');
+  await saveState(s);
+
+  const { doc, win, close } = await openApp();
+  try {
+    // 今の数字が無いときは％を出さず「今の数字を入れる」を出す
+    win.__dsm.navigate('dream', { dreamId: dId });
+    await waitFor(() => doc.querySelector('.bignum'));
+    const emptyBig = doc.querySelector('.bignum');
+    assert(!emptyBig.textContent.includes('%'), '今の数字が無いときは％を出さない');
+    assert(emptyBig.querySelector('#dream-enter-metric') !== null, '「今の数字を入れる」ボタンが出る');
+
+    // 今の数字が目標を超えたら 100% と「届いた」を出す
+    s = setMetricValue(s, mId, 1300, '2026-06-01');
+    await saveState(s);
+    await win.__dsm.reload();
+    win.__dsm.navigate('dream', { dreamId: dId });
+    await waitFor(() => doc.querySelector('.bignum b'));
+    assertEqual(doc.querySelector('.bignum b').textContent.trim(), '100%', '目標を超えたら100%');
+    assert(doc.querySelector('.reached-tag') !== null, '「届いた」の印が出る');
+    assertEqual(doc.querySelector('.reached-tag').textContent.trim(), '届いた');
+  } finally {
+    close();
+  }
+});
+
 test('画面：画面写真用の作り物データを準備', async () => {
   await clearAll();
   const pBieiDream = await putPhoto(await makeDummyPhotoBlob('#2c4b85', '#172348', '丘の星夜'));

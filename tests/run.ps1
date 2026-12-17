@@ -31,6 +31,26 @@ New-Item -ItemType Directory -Force $outDir | Out-Null
 # 前回の成果物が残っていると古いもので確かめてしまうので、先に消す
 Get-ChildItem $outDir -File | Remove-Item -Force
 
+# 0. sw.test.js 用にリポジトリ内の配布ファイル一覧を書き出す
+$distFiles = @()
+foreach ($f in (Get-ChildItem $repo -File)) {
+  if ($f.Extension -in @('.html', '.css', '.webmanifest')) {
+    $distFiles += "./$($f.Name)"
+  }
+}
+foreach ($sub in @('icons', 'fonts', 'js')) {
+  $subDir = Join-Path $repo $sub
+  if (Test-Path $subDir) {
+    foreach ($f in (Get-ChildItem $subDir -Recurse -File)) {
+      if ($sub -eq 'fonts' -and $f.Extension -ne '.woff2') { continue }
+      $rel = $f.FullName.Substring($repo.Length + 1).Replace('\', '/')
+      $distFiles += "./$rel"
+    }
+  }
+}
+$distFiles = @($distFiles | Sort-Object)
+[System.IO.File]::WriteAllText((Join-Path $outDir 'dist-files.json'), ($distFiles | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
+
 # 1. 試験用の画像を作る（無いものだけ）
 $maker = Join-Path $PSScriptRoot 'make_fixtures.py'
 if (Test-Path $maker) {
@@ -200,8 +220,15 @@ try {
         foreach ($sf in $shotFiles) {
           Copy-Item -Force $sf (Join-Path $mirrorDir ([System.IO.Path]::GetFileName($sf)))
         }
-        Write-Host "画面写真を複製しました: $mirrorDir"
+        $iconsDir = Join-Path $repo 'icons'
+        if (Test-Path $iconsDir) {
+          foreach ($ic in (Get-ChildItem $iconsDir -Filter 'icon-*.png' -File)) {
+            Copy-Item -Force $ic.FullName (Join-Path $mirrorDir $ic.Name)
+          }
+        }
+        Write-Host "画面写真とアイコンを複製しました: $mirrorDir"
       }
+      Remove-Item -Force $mirrorCfg
     }
   }
   if (-not $done) { Write-Host "試験が最後まで終わりませんでした（待ち時間 $TimeoutSec 秒）"; exit 1 }

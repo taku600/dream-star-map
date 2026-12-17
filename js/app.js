@@ -519,6 +519,9 @@ if (typeof window !== 'undefined') {
     const canvas = document.getElementById('sky-canvas');
     if (canvas) drawSky(canvas, SEEDS[currentScreen] || 7);
   });
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
 }
 
 init();
