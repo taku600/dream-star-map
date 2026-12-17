@@ -14,6 +14,7 @@ import {
   removeMilestone,
   moveMilestone,
   setMilestoneDone,
+  setMilestoneTarget,
   previewConstellationChange,
   dreamProgress,
   milestoneReached,
@@ -303,4 +304,38 @@ test('気をつけること1〜4：生年月日・同日2回・不正な数字�
   s = setPlacePhoto(s, pId, 'visit', 'photo-2');
   assertEqual(s.places[0].visitedAt, '2026-08-10');
   assertEqual(s.places[0].visitPhotoId, 'photo-2');
+});
+
+test('モデル：マイルストーンの目標を変える', () => {
+  let s = emptyState();
+  s = addMetric(s, { name: '貯金', unit: '万円' });
+  const mId = s.metrics[0].id;
+  s = addDream(s, { title: '夢A' }, '2026-01-01');
+  const dId = s.dreams[0].id;
+  s = addMilestone(
+    s,
+    dId,
+    { title: '頭金をためる', target: { metricId: mId, value: 500, reason: '初回', checkedAt: '2026-01-01' } },
+    '2026-01-01'
+  );
+  const msId = s.dreams[0].milestones[0].id;
+
+  const before = s;
+  s = setMilestoneTarget(
+    s,
+    dId,
+    msId,
+    { metricId: mId, value: 600, reason: '見直し', checkedAt: '2026-06-01' },
+    '2026-06-01'
+  );
+  const hist = s.dreams[0].milestones[0].target.history;
+  assertEqual(hist.length, 2, '履歴が2つ残る');
+  assertEqual(hist[0].value, 500);
+  assertEqual(hist[1].value, 600);
+  assertEqual(hist[1].reason, '見直し');
+  assertEqual(before.dreams[0].milestones[0].target.history.length, 1, '元のstateは書き換わらない');
+
+  assertThrows(() => setMilestoneTarget(s, dId, msId, { metricId: mId, value: 0 }, '2026-06-02'), '0は断る');
+  assertThrows(() => setMilestoneTarget(s, dId, msId, { metricId: mId, value: -10 }, '2026-06-02'), 'マイナスは断る');
+  assertThrows(() => setMilestoneTarget(s, dId, msId, { metricId: mId, value: 'abc' }, '2026-06-02'), '文字は断る');
 });

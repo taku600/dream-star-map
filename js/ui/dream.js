@@ -43,6 +43,7 @@ export function renderDream(container, ctx, dreamId, uiState = {}) {
     onAchieveDream,
     onShelveDream,
     onEditTarget,
+    onEditMilestoneTarget,
     onDismissReminder,
   } = ctx;
 
@@ -185,6 +186,7 @@ export function renderDream(container, ctx, dreamId, uiState = {}) {
                   }
                   <div class="ms-action-btns">
                     <button type="button" class="btn-chip ${isDone ? '' : 'is-gold'}" data-action="done" data-ms-id="${esc(ms.id)}">${isDone ? '未達成に戻す' : 'かなえたにする'}</button>
+                    <button type="button" class="btn-chip" data-action="target" data-ms-id="${esc(ms.id)}">${msTarget ? '目標を変える' : '目標を付ける'}</button>
                     ${i > 0 ? `<button type="button" class="btn-chip" data-action="up" data-index="${i}">上へ</button>` : ''}
                     ${i < dream.milestones.length - 1 ? `<button type="button" class="btn-chip" data-action="down" data-index="${i}">下へ</button>` : ''}
                     <button type="button" class="btn-chip is-danger" data-action="remove" data-ms-id="${esc(ms.id)}">消す</button>
@@ -345,6 +347,8 @@ export function renderDream(container, ctx, dreamId, uiState = {}) {
       if (act === 'done') {
         const ms = dream.milestones.find((m) => m.id === btn.dataset.msId);
         onToggleMilestoneDone(dream.id, btn.dataset.msId, ms && ms.doneAt ? null : today);
+      } else if (act === 'target') {
+        onEditMilestoneTarget(dream.id, btn.dataset.msId);
       } else if (act === 'up') {
         const i = Number(btn.dataset.index);
         onMoveMilestone(dream.id, i, i - 1);

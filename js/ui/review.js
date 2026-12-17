@@ -173,7 +173,9 @@ export function renderReview(container, ctx, uiState = {}) {
     onOpenSetup,
     onUnshelveDream,
     onDeleteShelvedDream,
-    onSaveBackup,
+    backupStatus = 'idle',
+    onPrepareBackup,
+    onShareBackup,
     onRestoreBackupFile,
   } = ctx;
 
@@ -269,6 +271,20 @@ export function renderReview(container, ctx, uiState = {}) {
     `
     : '';
 
+  const backupSubText =
+    backupStatus === 'preparing'
+      ? '控えの準備中…'
+      : backupStatus === 'ready'
+        ? '準備ができました'
+        : monthsAgoText(state.lastBackupAt, today);
+
+  const backupBtnHtml =
+    backupStatus === 'ready'
+      ? '<button type="button" class="backup-go is-ready" id="backup-share-btn">共有</button>'
+      : backupStatus === 'preparing'
+        ? '<button type="button" class="backup-go" id="backup-save-btn" disabled>準備中…</button>'
+        : '<button type="button" class="backup-go" id="backup-save-btn">保存</button>';
+
   container.innerHTML = `
     <div class="screen-in review-screen">
       <div class="review-head-row">
@@ -294,10 +310,10 @@ export function renderReview(container, ctx, uiState = {}) {
     <div class="backup glass">
       <div class="backup-info">
         <b>控えの保存・読み込み</b>
-        <span>${esc(monthsAgoText(state.lastBackupAt, today))}</span>
+        <span id="backup-status-text">${esc(backupSubText)}</span>
       </div>
       <div class="backup-btns">
-        <button type="button" class="backup-go" id="backup-save-btn">保存</button>
+        ${backupBtnHtml}
         <label class="backup-load" id="backup-load-label">
           読み込む
           <input type="file" accept="application/json,.json" id="backup-load-input" hidden>
@@ -336,7 +352,10 @@ export function renderReview(container, ctx, uiState = {}) {
     });
   }
 
-  container.querySelector('#backup-save-btn').addEventListener('click', onSaveBackup);
+  const saveBtn = container.querySelector('#backup-save-btn');
+  if (saveBtn) saveBtn.addEventListener('click', onPrepareBackup);
+  const shareBtn = container.querySelector('#backup-share-btn');
+  if (shareBtn) shareBtn.addEventListener('click', onShareBackup);
   const loadInput = container.querySelector('#backup-load-input');
   loadInput.addEventListener('change', () => {
     const file = loadInput.files && loadInput.files[0];

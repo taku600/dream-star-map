@@ -8,6 +8,7 @@ import {
   removeMilestone,
   moveMilestone,
   setMilestoneDone,
+  setMilestoneTarget,
   changeConstellation,
   achieveDream,
   shelveDream,
@@ -86,7 +87,13 @@ let reviewUiState = { tab: 'metrics' };
 let passportUiState = { placeId: null };
 let birthSkipped = false;
 let toastTimer = null;
+let backupState = { status: 'idle', blob: null, name: '', nextState: null };
+let stateVersion = 0;
 const photoUrls = new Map();
+
+function resetPreparedBackup() {
+  backupState = { status: 'idle', blob: null, name: '', nextState: null };
+}
 
 function showToast(msg) {
   const el = document.getElementById('toast');
@@ -122,6 +129,8 @@ async function syncPhotoUrls() {
 }
 
 async function commit(nextState, toastMsg = '') {
+  stateVersion++;
+  resetPreparedBackup();
   state = nextState;
   await saveState(state);
   await syncPhotoUrls();
@@ -199,6 +208,7 @@ function makeCtx() {
     today,
     esc,
     photoUrls,
+    backupStatus: backupState.status,
     onSaveBirth: async (ymd) => {
       birthSkipped = false;
       currentScreen = 'home';
@@ -243,6 +253,9 @@ function makeCtx() {
     },
     onEditTarget: (dreamId) => {
       openWriteSheet({ mode: 'target', dreamId });
+    },
+    onEditMilestoneTarget: (dreamId, msId) => {
+      openWriteSheet({ mode: 'ms-target', dreamId, msId });
     },
     onToggleMilestoneDone: async (dreamId, msId, doneDate) => {
       await commit(
@@ -310,6 +323,17 @@ function makeCtx() {
       closeWriteSheet();
       await commit(next, '目標を保存しました');
     },
+    onSubmitMilestoneTarget: async ({ dreamId, msId, metricId, newMetric, value, reason, checkedAt }) => {
+      let next = state;
+      let mId = metricId;
+      if (newMetric) {
+        next = addMetric(next, newMetric);
+        mId = next.metrics[next.metrics.length - 1].id;
+      }
+      next = setMilestoneTarget(next, dreamId, msId, { metricId: mId, value, reason, checkedAt }, today);
+      closeWriteSheet();
+      await commit(next, '目標を保存しました');
+    },
     onSubmitMetricValue: async ({ metricId, newMetric, value }) => {
       let next = state;
       let mId = metricId;
@@ -340,10 +364,15 @@ function makeCtx() {
         showToast(e && e.message ? e.message : '写真の読み込みに失敗しました');
       }
     },
-    onSaveBackup: async () => {
+    onPrepareBackup: async () => {
+      if (backupState.status === 'preparing') return;
+      const startVersion = stateVersion;
+      const baseState = state;
+      backupState = { status: 'preparing', blob: null, name: '', nextState: null };
+      renderCurrent();
       try {
         const photos = {};
-        for (const p of state.places || []) {
+        for (const p of baseState.places || []) {
           if (p.dreamPhotoId) {
             const b = await getPhoto(p.dreamPhotoId);
             if (b) photos[p.dreamPhotoId] = b;
@@ -353,13 +382,43 @@ function makeCtx() {
             if (b) photos[p.visitPhotoId] = b;
           }
         }
-        const nextState = { ...state, lastBackupAt: today };
+        const nextState = { ...baseState, lastBackupAt: today };
         const blob = await makeBackup(nextState, photos);
-        await shareBackup(blob, backupFileName(today));
-        await commit(nextState, '控えを保存しました');
+        if (stateVersion !== startVersion) {
+          resetPreparedBackup();
+          renderCurrent();
+          return;
+        }
+        backupState = {
+          status: 'ready',
+          blob,
+          name: backupFileName(today),
+          nextState,
+        };
+        renderCurrent();
       } catch (e) {
-        showToast(e && e.message ? e.message : '控えの保存に失敗しました');
+        resetPreparedBackup();
+        renderCurrent();
+        showToast(e && e.message ? e.message : '控えの準備に失敗しました');
       }
+    },
+    onShareBackup: () => {
+      if (backupState.status !== 'ready' || !backupState.blob) return;
+      const { blob, name, nextState } = backupState;
+      const p = shareBackup(blob, name);
+      p.then(
+        async () => {
+          resetPreparedBackup();
+          await commit(nextState, '控えを保存しました');
+        },
+        (e) => {
+          if (e && e.name === 'AbortError') {
+            showToast('保存しませんでした');
+          } else {
+            showToast(e && e.message ? e.message : '控えの保存に失敗しました');
+          }
+        }
+      );
     },
     onRestoreBackupFile: async (file) => {
       const res = await readBackup(file);
@@ -402,6 +461,8 @@ function renderCurrent() {
 }
 
 async function reload() {
+  stateVersion++;
+  resetPreparedBackup();
   state = await loadState();
   await syncPhotoUrls();
   if (!state.birth && !birthSkipped) {

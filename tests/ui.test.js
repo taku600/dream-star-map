@@ -16,6 +16,8 @@ import {
   setPlacePhoto,
 } from '../js/model.js';
 import { constellationById, projectStars } from '../js/sky.js';
+import { CONSTELLATIONS } from '../js/data/constellations.js';
+import { constellationSVG } from '../js/ui/draw.js';
 
 function wait(ms = 40) {
   return new Promise((r) => setTimeout(r, ms));
@@ -289,6 +291,189 @@ test('画面：かなえる・しまう・戻す・消す', async () => {
     await waitFor(() => doc.querySelector('#delete-ok'));
     doc.querySelector('#delete-ok').click();
     await waitFor(() => doc.querySelector(`[data-shelved-id="${idB}"]`) === null);
+  } finally {
+    close();
+  }
+});
+
+test('星の番号が重ならない', () => {
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-9999px;top:0;width:345px;height:168px;visibility:hidden;';
+  document.body.appendChild(host);
+  try {
+    assertEqual(CONSTELLATIONS.length, 87, '全87星座を検査する');
+    for (const c of CONSTELLATIONS) {
+      host.innerHTML = constellationSVG(c, new Set(), 0, {
+        dimStars: 0,
+        width: 345,
+        height: 168,
+        pad: 24,
+        numbers: true,
+        achieved: false,
+        scale: 1,
+        id: `t-${c.id}`,
+      });
+      const texts = Array.from(host.querySelectorAll('svg text'));
+      assertEqual(texts.length, c.stars.length, `${c.id}(${c.ja}): ラベルの数`);
+      const boxes = texts.map((el) => {
+        const b = el.getBBox();
+        return {
+          label: el.textContent,
+          x1: b.x,
+          y1: b.y,
+          x2: b.x + b.width,
+          y2: b.y + b.height,
+        };
+      });
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i];
+          const b = boxes[j];
+          const overlap = a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+          assert(
+            !overlap,
+            `${c.id}(${c.ja}, ${c.stars.length}星): ラベル ${a.label} と ${b.label} が重なっている`
+          );
+        }
+      }
+    }
+  } finally {
+    host.remove();
+  }
+});
+
+test('控え：2段', async () => {
+  await clearAll();
+  const photoBlob = await makeDummyPhotoBlob('#2c5aa0', '#1c2b59', 'TEST');
+  const pId = await putPhoto(photoBlob);
+  let s = setBirth(emptyState(), '1996-05-10');
+  s = addDream(s, { title: '控えテストの夢' }, '2026-01-01');
+  s = addPlace(s, { name: '試験の港', area: 'domestic' });
+  s = setPlacePhoto(s, s.places[0].id, 'dream', pId);
+  s = { ...s, lastBackupAt: '2026-01-01' };
+  await saveState(s);
+
+  const { doc, win, close } = await openApp();
+  try {
+    win.__DSM_TODAY = '2026-12-17';
+    win.__dsm.navigate('review', { tab: 'metrics' });
+    await waitFor(() => doc.querySelector('#backup-save-btn'));
+
+    // 1. ［保存］を押すと［共有］が出る
+    doc.querySelector('#backup-save-btn').click();
+    await waitFor(() => doc.querySelector('#backup-share-btn'));
+    assertEqual(doc.querySelector('#backup-status-text').textContent.trim(), '準備ができました');
+
+    // 2. ［共有］を押してから navigator.share が呼ばれるまでに IndexedDB 読み出し・arrayBuffer・await が起きない
+    let idbReadBeforeShare = 0;
+    let arrayBufBeforeShare = 0;
+    let shareCalled = false;
+    let shareCalledSync = false;
+    let shareMode = 'abort';
+
+    const origIdbOpen = win.indexedDB.open.bind(win.indexedDB);
+    win.indexedDB.open = (...args) => {
+      if (!shareCalled) idbReadBeforeShare++;
+      return origIdbOpen(...args);
+    };
+    const origArrayBuffer = win.Blob.prototype.arrayBuffer;
+    win.Blob.prototype.arrayBuffer = function (...args) {
+      if (!shareCalled) arrayBufBeforeShare++;
+      return origArrayBuffer.apply(this, args);
+    };
+    win.navigator.canShare = () => true;
+    win.navigator.share = () => {
+      shareCalled = true;
+      if (shareMode === 'abort') {
+        const err = new DOMException('User cancelled', 'AbortError');
+        return Promise.reject(err);
+      }
+      return Promise.resolve();
+    };
+
+    try {
+      doc.querySelector('#backup-share-btn').click();
+      shareCalledSync = shareCalled;
+    } finally {
+      win.indexedDB.open = origIdbOpen;
+      win.Blob.prototype.arrayBuffer = origArrayBuffer;
+    }
+
+    assert(shareCalledSync, '［共有］クリックの同期処理中に navigator.share が呼ばれること（前に await が無い）');
+    assertEqual(idbReadBeforeShare, 0, '［共有］から navigator.share までに IndexedDB 読み出しが起きない');
+    assertEqual(arrayBufBeforeShare, 0, '［共有］から navigator.share までに arrayBuffer が起きない');
+
+    // 3. 取り消し（AbortError）で「保存しませんでした」・lastBackupAt が変わらない
+    await waitFor(() => {
+      const t = doc.querySelector('#toast');
+      return t && !t.hidden && t.textContent.includes('保存しませんでした');
+    });
+    assertEqual(win.__dsm.getState().lastBackupAt, '2026-01-01', '取り消しで lastBackupAt が変わらない');
+
+    // 4. 準備のあとに夢を足すと［共有］が消え［保存］に戻る
+    doc.querySelector('[data-tab="write"]').click();
+    await waitFor(() => doc.querySelector('#write-mode-seg [data-mode="dream"]'));
+    doc.querySelector('#write-mode-seg [data-mode="dream"]').click();
+    await waitFor(() => doc.querySelector('#wd-title'));
+    doc.querySelector('#wd-title').value = '準備のあとに足した夢';
+    doc.querySelector('#write-submit').click();
+    await waitFor(() => win.__dsm.getState().dreams.length === 2);
+
+    win.__dsm.navigate('review', { tab: 'metrics' });
+    await waitFor(() => doc.querySelector('#backup-save-btn'));
+    assertEqual(doc.querySelector('#backup-share-btn'), null, '夢を足すと［共有］が消え［保存］に戻る');
+  } finally {
+    close();
+  }
+});
+
+test('マイルストーンの目標を変える', async () => {
+  await clearAll();
+  let s = setBirth(emptyState(), '1996-05-10');
+  s = addMetric(s, { name: '貯金', unit: '万円' });
+  const mId = s.metrics[0].id;
+  s = addDream(s, { title: '船を買う' }, '2026-01-01');
+  const dId = s.dreams[0].id;
+  s = addMilestone(
+    s,
+    dId,
+    { title: '頭金をためる', target: { metricId: mId, value: 500, reason: '初回の試算', checkedAt: '2026-01-01' } },
+    '2026-01-01'
+  );
+  const msId = s.dreams[0].milestones[0].id;
+  await saveState(s);
+
+  const { doc, win, close } = await openApp();
+  try {
+    win.__DSM_TODAY = '2026-06-15';
+    win.__dsm.navigate('dream', { dreamId: dId });
+    await waitFor(() => doc.querySelector(`[data-ms-toggle="${msId}"]`));
+
+    // マイルストーンの行を開いて「目標を変える」を押す
+    doc.querySelector(`[data-ms-toggle="${msId}"]`).click();
+    await waitFor(() => doc.querySelector(`[data-action="target"][data-ms-id="${msId}"]`));
+    doc.querySelector(`[data-action="target"][data-ms-id="${msId}"]`).click();
+    await waitFor(() => doc.querySelector('#wt-val'));
+
+    doc.querySelector('#wt-val').value = '600';
+    doc.querySelector('#wt-reason').value = '維持費も見込んだ';
+    doc.querySelector('#write-submit').click();
+
+    await waitFor(() => {
+      const st = win.__dsm.getState();
+      return st.dreams[0].milestones[0].target.history.length === 2;
+    });
+
+    const hist = win.__dsm.getState().dreams[0].milestones[0].target.history;
+    assertEqual(hist.length, 2, 'history が2つ');
+    assertEqual(hist[0].value, 500);
+    assertEqual(hist[1].value, 600);
+
+    // ふり返りの「目標の変わり方」に出る
+    win.__dsm.navigate('review', { tab: 'targets' });
+    await waitFor(() => doc.querySelector('.hist'));
+    const histText = doc.querySelector('.hist').textContent;
+    assert(histText.includes('500万円 → 600万円'), `目標の変わり方に 500万円 → 600万円 が出ること (${histText})`);
   } finally {
     close();
   }

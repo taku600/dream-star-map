@@ -56,7 +56,7 @@ export function reminders(s, today) {
     const months = monthsBetween(latestDate, today);
     if (months >= 6) {
       const key = `metric:${m.id}`;
-      if (dismissed[key] && dismissed[key] >= latestDate) continue;
+      if (dismissed[key] && dismissed[key] >= latestDate && monthsBetween(dismissed[key], today) < 6) continue;
       out.push({
         key,
         kind: 'metric',
@@ -75,7 +75,7 @@ export function reminders(s, today) {
     const months = monthsBetween(baseDate, today);
     if (months >= 12) {
       const key = `target:${d.id}`;
-      if (dismissed[key] && dismissed[key] >= baseDate) continue;
+      if (dismissed[key] && dismissed[key] >= baseDate && monthsBetween(dismissed[key], today) < 12) continue;
       out.push({
         key,
         kind: 'target',
@@ -87,16 +87,21 @@ export function reminders(s, today) {
   // 3. 控え（3か月、または未保存で夢が1つ以上）
   const backupKey = 'backup';
   if (s.lastBackupAt == null) {
-    if ((s.dreams || []).length > 0 && !dismissed[backupKey]) {
-      out.push({
-        key: backupKey,
-        kind: 'backup',
-        text: '控えを保存',
-      });
+    if ((s.dreams || []).length > 0) {
+      if (!(dismissed[backupKey] && monthsBetween(dismissed[backupKey], today) < 3)) {
+        out.push({
+          key: backupKey,
+          kind: 'backup',
+          text: '控えを保存',
+        });
+      }
     }
   } else {
     const months = monthsBetween(s.lastBackupAt, today);
-    if (months >= 3 && !(dismissed[backupKey] && dismissed[backupKey] >= s.lastBackupAt)) {
+    if (
+      months >= 3 &&
+      !(dismissed[backupKey] && dismissed[backupKey] >= s.lastBackupAt && monthsBetween(dismissed[backupKey], today) < 3)
+    ) {
       out.push({
         key: backupKey,
         kind: 'backup',

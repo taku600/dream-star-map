@@ -253,6 +253,44 @@ export function setMilestoneDone(s, dreamId, msId, todayOrNull) {
   return { ...s, dreams };
 }
 
+export function setMilestoneTarget(
+  s,
+  dreamId,
+  msId,
+  { metricId, value, reason = '', checkedAt },
+  today
+) {
+  assertValidTargetValue(value);
+  const idx = s.dreams.findIndex((d) => d.id === dreamId);
+  if (idx === -1) return s;
+
+  const prev = s.dreams[idx];
+  const msIdx = prev.milestones.findIndex((m) => m.id === msId);
+  if (msIdx === -1) return s;
+
+  const prevMs = prev.milestones[msIdx];
+  const prevHistory =
+    prevMs.target && Array.isArray(prevMs.target.history) ? prevMs.target.history : [];
+  const entry = {
+    value,
+    reason: reason ?? '',
+    checkedAt: checkedAt || today,
+    setAt: today,
+  };
+  const nextMs = {
+    ...prevMs,
+    target: {
+      metricId,
+      history: [...prevHistory, entry],
+    },
+  };
+  const nextMilestones = prev.milestones.map((m, i) => (i === msIdx ? nextMs : m));
+  const dreams = s.dreams.map((d, i) =>
+    i === idx ? { ...prev, milestones: nextMilestones } : d
+  );
+  return { ...s, dreams };
+}
+
 export function previewConstellationChange(s, dreamId, newStarCount) {
   const dream = s.dreams.find((d) => d.id === dreamId);
   if (!dream) return null;

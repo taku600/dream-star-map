@@ -102,7 +102,8 @@ export function renderHome(container, ctx) {
             <div class="dream-band-label">
               <div class="dream-band-title">${esc(dream.title)}</div>
               <div class="dream-band-sub">${esc(sub)}</div>
-              <div class="dream-band-const">${esc(c.ja)}${achieved ? '　かなえた星座' : ''}</div>
+              <div class="dream-band-const">${esc(c.ja)}</div>
+              ${achieved ? '<div class="dream-band-achieved">かなえた星座</div>' : ''}
             </div>
             <div class="dream-band-svg">${svg}</div>
           </button>

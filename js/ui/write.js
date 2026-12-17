@@ -12,6 +12,7 @@ export function renderWriteSheet(container, ctx, opts = {}) {
     onSubmitMetricValue,
     onSubmitPlace,
     onSubmitDreamTarget,
+    onSubmitMilestoneTarget,
   } = ctx;
 
   const activeDreams = (state.dreams || []).filter((d) => d.shelvedAt == null);
@@ -27,6 +28,7 @@ export function renderWriteSheet(container, ctx, opts = {}) {
   let placeDeadlineMode = 'none';
 
   const isTargetEdit = mode === 'target';
+  const isMsTargetEdit = mode === 'ms-target';
 
   function render() {
     const dream = activeDreams.find((d) => d.id === selectedDreamId) || activeDreams[0] || null;
@@ -34,15 +36,23 @@ export function renderWriteSheet(container, ctx, opts = {}) {
 
     let bodyHtml = '';
 
-    if (isTargetEdit && dream) {
+    if ((isTargetEdit || isMsTargetEdit) && dream) {
+      const targetMs = isMsTargetEdit
+        ? (dream.milestones || []).find((m) => m.id === opts.msId) || null
+        : null;
+      const targetObj = isMsTargetEdit ? (targetMs ? targetMs.target : null) : dream.target;
       const curTarget =
-        dream.target && dream.target.history && dream.target.history.length > 0
-          ? dream.target.history[dream.target.history.length - 1]
+        targetObj && targetObj.history && targetObj.history.length > 0
+          ? targetObj.history[targetObj.history.length - 1]
           : null;
-      const metricId = dream.target ? dream.target.metricId : '';
+      const metricId = targetObj ? targetObj.metricId : '';
+      const heading = isMsTargetEdit ? 'マイルストーンの目標' : '目標の数字を設定';
+      const forLine = isMsTargetEdit && targetMs
+        ? `夢：${esc(dream.title)} ／ ${esc(targetMs.title)}`
+        : `夢：${esc(dream.title)}`;
       bodyHtml = `
-        <h3>目標の数字を設定</h3>
-        <div class="for">夢：${esc(dream.title)}</div>
+        <h3>${heading}</h3>
+        <div class="for">${forLine}</div>
         <div class="field">
           <label for="wt-metric">項目</label>
           <select id="wt-metric" class="input">
@@ -237,7 +247,7 @@ export function renderWriteSheet(container, ctx, opts = {}) {
       `;
     }
 
-    const modeTabsHtml = isTargetEdit
+    const modeTabsHtml = isTargetEdit || isMsTargetEdit
       ? ''
       : `
         <div class="seg write-mode-seg" id="write-mode-seg">
@@ -286,7 +296,7 @@ export function renderWriteSheet(container, ctx, opts = {}) {
       });
     }
 
-    if (isTargetEdit && dream) {
+    if ((isTargetEdit || isMsTargetEdit) && dream) {
       const mSel = container.querySelector('#wt-metric');
       const newBox = container.querySelector('#wt-new-metric');
       mSel.addEventListener('change', () => {
@@ -294,6 +304,10 @@ export function renderWriteSheet(container, ctx, opts = {}) {
       });
       container.querySelector('#write-submit').addEventListener('click', () => {
         const val = Number(container.querySelector('#wt-val').value);
+        if (!Number.isFinite(val) || val <= 0) {
+          showErr('目標の数字は0より大きい数を入れてください');
+          return;
+        }
         const reason = container.querySelector('#wt-reason').value.trim();
         const checkedAt = container.querySelector('#wt-date').value || today;
         const isNew = mSel.value === '__new__';
@@ -303,15 +317,19 @@ export function renderWriteSheet(container, ctx, opts = {}) {
           showErr('項目名と単位を入れてください');
           return;
         }
+        const payload = {
+          dreamId: dream.id,
+          metricId: isNew ? null : mSel.value,
+          newMetric: isNew ? { name: newName, unit: newUnit } : null,
+          value: val,
+          reason,
+          checkedAt,
+        };
+        const submitFn = isMsTargetEdit
+          ? () => onSubmitMilestoneTarget({ ...payload, msId: opts.msId })
+          : () => onSubmitDreamTarget(payload);
         try {
-          onSubmitDreamTarget({
-            dreamId: dream.id,
-            metricId: isNew ? null : mSel.value,
-            newMetric: isNew ? { name: newName, unit: newUnit } : null,
-            value: val,
-            reason,
-            checkedAt,
-          });
+          Promise.resolve(submitFn()).catch((e) => showErr(e && e.message ? e.message : String(e)));
         } catch (e) {
           showErr(e.message);
         }

@@ -267,6 +267,14 @@ canvas.sky {
   margin-top: 2px;
   font-size: 10.5px;
   color: var(--pale-blue);
+  white-space: nowrap;
+}
+
+.dream-band-achieved {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--gold);
+  white-space: nowrap;
 }
 
 .dream-band-svg {
@@ -1331,6 +1339,17 @@ select.input option {
 .backup-go {
   background: rgba(217, 184, 113, 0.22);
   color: var(--gold);
+}
+
+.backup-go.is-ready {
+  background: linear-gradient(180deg, #e4c77f, #c9a65a);
+  color: #1a2048;
+  font-weight: 700;
+}
+
+.backup-go:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .backup-load {

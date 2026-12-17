@@ -49,6 +49,133 @@ function isDoneStar(done, index) {
   return index < (Number(done) || 0);
 }
 
+function pointToSegDist(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function boxesOverlap(a, b, gap = 2) {
+  return (
+    Math.abs(a.cx - b.cx) < (a.bw + b.bw) / 2 + gap &&
+    Math.abs(a.cy - b.cy) < (a.bh + b.bh) / 2 + gap
+  );
+}
+
+function placeStarLabels(pts, lines, width, height, lastIdx, dimStart) {
+  const items = [];
+  for (let i = 0; i < pts.length; i++) {
+    const isLast = i === lastIdx;
+    const isDim = !isLast && i >= dimStart;
+    if (isDim) continue;
+    const label = isLast ? '夢' : String(i + 1);
+    const fontSize = isLast ? 10 : 11.5;
+    const bw = isLast ? 14 : label.length >= 2 ? 17 : 11;
+    const bh = 15.5;
+    let nearest = Infinity;
+    for (let j = 0; j < pts.length; j++) {
+      if (i === j) continue;
+      const d = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]);
+      if (d < nearest) nearest = d;
+    }
+    items.push({ i, isLast, label, fontSize, bw, bh, x: pts[i][0], y: pts[i][1], nearest });
+  }
+
+  // 密集している星から先に配置する
+  items.sort((a, b) => a.nearest - b.nearest || a.i - b.i);
+
+  const angles = [];
+  for (let k = 0; k < 16; k++) {
+    angles.push((k * Math.PI * 2) / 16);
+  }
+
+  const placed = [];
+  const result = new Map();
+
+  function scoreCandidate(cx, cy, item) {
+    const cand = { cx, cy, bw: item.bw, bh: item.bh };
+    let score = Math.hypot(cx - item.x, cy - item.y) * 1.4;
+    for (const p of placed) {
+      if (boxesOverlap(cand, p, 2)) {
+        score += 100000;
+      }
+    }
+    for (let j = 0; j < pts.length; j++) {
+      const sr = j === lastIdx ? 11 : 4.5;
+      if (
+        Math.abs(cx - pts[j][0]) < item.bw / 2 + sr &&
+        Math.abs(cy - pts[j][1]) < item.bh / 2 + sr
+      ) {
+        score += 40;
+      }
+    }
+    for (const [a, b] of lines || []) {
+      if (!pts[a] || !pts[b]) continue;
+      if (pointToSegDist(cx, cy, pts[a][0], pts[a][1], pts[b][0], pts[b][1]) < 6) {
+        score += 8;
+      }
+    }
+    return score;
+  }
+
+  for (const item of items) {
+    const minX = item.bw / 2 + 2;
+    const maxX = width - item.bw / 2 - 2;
+    const minY = item.bh / 2 + 2;
+    const maxY = height - item.bh / 2 - 2;
+    const radii = item.isLast
+      ? [15, 20, 26, 33, 42, 52, 64]
+      : [11, 16, 22, 29, 37, 46, 56, 68];
+
+    let best = null;
+    let bestScore = Infinity;
+
+    for (const r of radii) {
+      for (let ai = 0; ai < angles.length; ai++) {
+        const ang = angles[ai];
+        const cx = item.x + Math.cos(ang) * r;
+        const cy = item.y + Math.sin(ang) * r;
+        if (cx < minX || cx > maxX || cy < minY || cy > maxY) continue;
+        const sc = scoreCandidate(cx, cy, item) + ai * 0.05;
+        if (sc < bestScore) {
+          bestScore = sc;
+          best = { cx, cy };
+        }
+      }
+      if (best && bestScore < 100000 && bestScore < 60) break;
+    }
+
+    if (!best || bestScore >= 100000) {
+      for (let gy = minY; gy <= maxY; gy += 6) {
+        for (let gx = minX; gx <= maxX; gx += 6) {
+          const sc = scoreCandidate(gx, gy, item);
+          if (sc < bestScore) {
+            bestScore = sc;
+            best = { cx: gx, cy: gy };
+          }
+        }
+      }
+    }
+
+    const pos = best || {
+      cx: Math.max(minX, Math.min(maxX, item.x)),
+      cy: Math.max(minY, Math.min(maxY, item.y)),
+    };
+    placed.push({ cx: pos.cx, cy: pos.cy, bw: item.bw, bh: item.bh });
+    result.set(item.i, {
+      cx: pos.cx,
+      cy: pos.cy,
+      label: item.label,
+      fontSize: item.fontSize,
+    });
+  }
+
+  return result;
+}
+
 export function constellationSVG(c, done, current = -1, opts = {}) {
   const {
     dimStars = 0,
@@ -97,6 +224,10 @@ export function constellationSVG(c, done, current = -1, opts = {}) {
     }
   }
 
+  const labelPositions = numbers
+    ? placeStarLabels(pts, c.lines || [], width, height, lastIdx, dimStart)
+    : null;
+
   let starsSvg = '';
   for (let i = 0; i < n; i++) {
     const [x, y] = pts[i];
@@ -125,16 +256,12 @@ export function constellationSVG(c, done, current = -1, opts = {}) {
       starsSvg += `<circle cx="${fx}" cy="${fy}" r="${(1.7 * scale).toFixed(1)}" fill="#f4eedc" fill-opacity=".55" data-star-index="${i}" data-role="todo-star"/>`;
     }
 
-    if (numbers && !isDim) {
-      const label = isLast ? '夢' : String(i + 1);
-      const offset = isLast ? 13 : 8;
-      const nearRight = x > width - 34;
-      const tx = nearRight ? x - offset : x + offset;
-      const anchor = nearRight ? 'end' : 'start';
-      const ty = y < 16 ? y + 12 : y + 4;
+    if (labelPositions && labelPositions.has(i)) {
+      const lp = labelPositions.get(i);
       const fill = isLast || achieved || isDone ? '#d9b871' : isCur ? '#ffffff' : '#8e9bc7';
       const font = isLast ? 'var(--font-sans)' : 'var(--font-num)';
-      starsSvg += `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" font-size="${isLast ? '10' : '11.5'}" fill="${fill}" font-family="${font}">${label}</text>`;
+      const ty = lp.cy + lp.fontSize * 0.35;
+      starsSvg += `<text x="${lp.cx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" font-size="${lp.fontSize}" fill="${fill}" font-family="${font}" data-label-index="${i}">${lp.label}</text>`;
     }
   }
 
